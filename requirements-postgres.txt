@@ -1,0 +1,2 @@
+# Optional for PostgreSQL. Local mode uses the Python standard library.
+psycopg[binary]>=3.2,<4

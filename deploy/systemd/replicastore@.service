@@ -1,0 +1,38 @@
+[Unit]
+Description=ReplicaStore %i
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=8
+
+[Service]
+Type=simple
+User=replicastore
+Group=replicastore
+WorkingDirectory=/opt/replicastore
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+Environment=RS_DATA_DIR=/var/lib/replicastore-%i
+EnvironmentFile=/etc/replicastore/%i.env
+ExecStart=/usr/bin/python3 -m replicastore %i
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=90
+StateDirectory=replicastore-%i
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LimitNOFILE=8192
+TasksMax=128
+MemoryHigh=768M
+MemoryMax=1G
+
+[Install]
+WantedBy=multi-user.target

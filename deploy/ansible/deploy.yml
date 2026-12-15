@@ -1,0 +1,88 @@
+---
+- name: Deploy ReplicaStore nodes and one gateway
+  hosts: storage:gateways
+  order: inventory
+  serial: 1
+  become: true
+  any_errors_fatal: true
+  vars:
+    role_name_rs: "{{ 'node' if inventory_hostname in groups['storage'] else 'gateway' }}"
+    rs_token: "{{ lookup('ansible.builtin.env', 'RS_TOKEN') }}"
+    rs_admin: "{{ lookup('ansible.builtin.env', 'RS_ADMIN_TOKEN') }}"
+    rs_node: "{{ lookup('ansible.builtin.env', 'RS_NODE_TOKEN') }}"
+  tasks:
+    - name: Check Python, topology and deployment keys
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.python.version.major == 3
+          - ansible_facts.python.version.minor >= 11
+          - groups['gateways'] | length == 1
+          - groups['storage'] | length >= 2
+          - groups['storage'] | intersect(groups['gateways']) | length == 0
+          - rs_token is match('^[a-zA-Z0-9]{24,}$')
+          - rs_admin is match('^[a-zA-Z0-9]{24,}$')
+          - rs_node is match('^[a-zA-Z0-9]{24,}$')
+          - '[rs_token, rs_admin, rs_node] | unique | length == 3'
+      no_log: true
+    - name: Create the service group
+      ansible.builtin.group:
+        name: replicastore
+        system: true
+    - name: Create the service user
+      ansible.builtin.user:
+        name: replicastore
+        group: replicastore
+        create_home: false
+        shell: /usr/sbin/nologin
+        system: true
+    - name: Prepare installation directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+      loop:
+        - /opt/replicastore/replicastore
+        - /etc/replicastore
+    - name: Copy Python source and schema
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: /opt/replicastore/replicastore/
+        mode: '0644'
+      with_fileglob:
+        - "{{ playbook_dir }}/../../replicastore/*.py"
+        - "{{ playbook_dir }}/../../replicastore/*.sql"
+      notify: Restart service
+    - name: Install systemd unit
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../systemd/replicastore@.service"
+        dest: /etc/systemd/system/replicastore@.service
+        mode: '0644'
+      notify: Restart service
+    - name: Configure service credentials
+      ansible.builtin.template:
+        src: service.env.j2
+        dest: "/etc/replicastore/{{ role_name_rs }}.env"
+        mode: '0600'
+      no_log: true
+      notify: Restart service
+    - name: Apply updates before checking readiness
+      ansible.builtin.meta: flush_handlers
+    - name: Enable service
+      ansible.builtin.systemd_service:
+        name: "replicastore@{{ role_name_rs }}.service"
+        state: started
+        daemon_reload: true
+        enabled: true
+    - name: Check the service listener
+      ansible.builtin.wait_for:
+        host: "{{ ansible_host if role_name_rs == 'node' else '127.0.0.1' }}"
+        port: "{{ 8801 if role_name_rs == 'node' else 8800 }}"
+        timeout: 20
+  handlers:
+    - name: Restart service
+      ansible.builtin.systemd_service:
+        name: "replicastore@{{ role_name_rs }}.service"
+        state: restarted
+        daemon_reload: true

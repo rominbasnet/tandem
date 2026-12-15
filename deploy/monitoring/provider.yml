@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: ReplicaStore
+    type: file
+    disableDeletion: true
+    options:
+      path: /etc/replica-dashboards

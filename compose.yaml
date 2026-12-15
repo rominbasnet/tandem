@@ -1,0 +1,116 @@
+name: replicastore
+x-node-env: &node-env
+  RS_BIND: 0.0.0.0
+  RS_PORT: "8801"
+  RS_DATA_DIR: /data
+  RS_NODE_TOKEN: ${RS_NODE_TOKEN:?Run python3 deploy/init.py}
+
+x-node: &node
+  build: .
+  command: ["node"]
+  restart: unless-stopped
+  healthcheck:
+    test:
+      - CMD
+      - python
+      - -c
+      - "import os, urllib.request as u; u.urlopen(u.Request('http://127.0.0.1:8801/health',headers={'Authorization':'Bearer '+os.environ['RS_NODE_TOKEN']}),timeout=3)"
+    interval: 5s
+    timeout: 4s
+    retries: 10
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: replica
+      POSTGRES_DB: replica
+      POSTGRES_PASSWORD: ${RS_POSTGRES_PASSWORD:?Run python3 deploy/init.py}
+    volumes: [database:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U replica -d replica"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  node-a:
+    <<: *node
+    environment:
+      <<: *node-env
+      RS_NODE_ID: a
+    volumes: [node-a:/data]
+  node-b:
+    <<: *node
+    environment:
+      <<: *node-env
+      RS_NODE_ID: b
+    volumes: [node-b:/data]
+  node-c:
+    <<: *node
+    environment:
+      <<: *node-env
+      RS_NODE_ID: c
+    volumes: [node-c:/data]
+
+  gateway:
+    build: .
+    restart: unless-stopped
+    command: ["gateway"]
+    environment:
+      RS_BIND: 0.0.0.0
+      RS_PORT: "8800"
+      RS_DATA_DIR: /data
+      RS_TOKEN: ${RS_TOKEN:?Run python3 deploy/init.py}
+      RS_ADMIN_TOKEN: ${RS_ADMIN_TOKEN:?Run python3 deploy/init.py}
+      RS_NODE_TOKEN: ${RS_NODE_TOKEN:?Run python3 deploy/init.py}
+      RS_NODES: a=http://node-a:8801,b=http://node-b:8801,c=http://node-c:8801
+      RS_DATABASE_URL: postgresql://replica:${RS_POSTGRES_PASSWORD}@db:5432/replica
+      RS_INTERVAL: "5"
+      RS_GRACE: "10"
+    ports: ["127.0.0.1:8800:8800"]
+    volumes: [control:/data]
+    depends_on:
+      db: {condition: service_healthy}
+      node-a: {condition: service_started}
+      node-b: {condition: service_started}
+      node-c: {condition: service_started}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8800/health',timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    profiles: [monitoring]
+    ports: ["127.0.0.1:9090:9090"]
+    volumes:
+      - ./deploy/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/.runtime/metrics-token:/run/metrics-token:ro
+      - metrics:/prometheus
+    depends_on: [gateway]
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    profiles: [monitoring]
+    ports: ["127.0.0.1:3000:3000"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${RS_GRAFANA_PASSWORD:?Run python3 deploy/init.py}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    volumes:
+      - dashboards:/var/lib/grafana
+      - ./deploy/monitoring/datasource.yml:/etc/grafana/provisioning/datasources/replica.yml:ro
+      - ./deploy/monitoring/provider.yml:/etc/grafana/provisioning/dashboards/replica.yml:ro
+      - ./deploy/monitoring/dashboard.json:/etc/replica-dashboards/overview.json:ro
+    depends_on: [prometheus]
+
+volumes:
+  database:
+  node-a:
+  node-b:
+  node-c:
+  control:
+  metrics:
+  dashboards:

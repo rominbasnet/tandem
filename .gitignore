@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.env
+.env.*
+.replicastore/
+deploy/.runtime/
+deploy/ansible/inventory.ini
+*.sqlite3*
+*.log
+build/
+dist/
+.coverage
+.pytest_cache/
+.DS_Store

@@ -1,0 +1,6 @@
+*
+!replicastore/
+!replicastore/*.py
+!replicastore/schema.sql
+!requirements-postgres.txt
+replicastore/__pycache__/
